@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Fasten-Timer</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --line:#334155; --text:#f1f5f9; --muted:#94a3b8; --fast:#f59e0b; --eat:#22c55e; --bad:#ef4444; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui, Roboto, sans-serif;
+         padding:16px; padding-top:max(16px, env(safe-area-inset-top)); padding-bottom:max(24px, env(safe-area-inset-bottom)); }
+  main { max-width:480px; margin:0 auto; }
+  h1 { font-size:1.3rem; text-align:center; margin:8px 0 16px; }
+  h2 { font-size:1rem; margin:0 0 12px; }
+  .card { background:var(--card); border-radius:20px; padding:18px; margin-bottom:14px; }
+  .modes { display:flex; gap:10px; }
+  .modes button { flex:1; padding:16px; font-size:1.2rem; font-weight:700; border-radius:14px; border:2px solid var(--line);
+                  background:transparent; color:var(--text); }
+  .modes button.active { background:var(--fast); border-color:var(--fast); color:#111; }
+  label { display:block; color:var(--muted); font-size:.9rem; margin:14px 0 6px; }
+  input[type=datetime-local] { width:100%; padding:14px; font-size:1.1rem; border-radius:12px; border:1px solid var(--line);
+                  background:var(--bg); color:var(--text); color-scheme:dark; }
+  .row { display:flex; gap:10px; margin-top:12px; }
+  .btn { flex:1; padding:15px 10px; font-size:1rem; font-weight:700; border:none; border-radius:14px; background:#3b82f6; color:#fff; }
+  .btn.sec { background:var(--line); }
+  .btn[hidden] { display:none; }
+  .ring { position:relative; width:240px; height:240px; margin:0 auto; }
+  .ring svg { transform:rotate(-90deg); }
+  #arc { transition:stroke-dashoffset .5s; }
+  .center { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+  .status { font-size:1rem; font-weight:700; }
+  .big { font-size:2.4rem; font-weight:800; font-variant-numeric:tabular-nums; margin:4px 0; }
+  .small { color:var(--muted); font-size:.85rem; }
+  .info { display:flex; margin-top:16px; }
+  .info div { text-align:center; flex:1; }
+  .info b { display:block; font-size:1.25rem; margin-top:4px; }
+  .stats { display:flex; gap:10px; margin-bottom:14px; }
+  .stats div { flex:1; background:var(--bg); border-radius:12px; padding:10px; text-align:center; }
+  .stats b { display:block; font-size:1.5rem; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--line); }
+  li .dot { font-size:1.2rem; }
+  li .what { flex:1; }
+  li .del { background:none; border:none; color:var(--muted); font-size:1.1rem; padding:6px; }
+  .empty { color:var(--muted); text-align:center; padding:10px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>⏱️ Intervallfasten</h1>
+
+<div class="card">
+  <div class="modes">
+    <button data-h="16">16 / 8</button>
+    <button data-h="18">18 / 6</button>
+  </div>
+  <label for="start">Letzte Mahlzeit (Fastenbeginn)</label>
+  <input type="datetime-local" id="start">
+  <div class="row">
+    <button class="btn" id="now">Jetzt fasten</button>
+    <button class="btn sec" id="stop" hidden>Fasten beenden</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="ring">
+    <svg width="240" height="240">
+      <circle cx="120" cy="120" r="105" stroke="var(--line)" stroke-width="16" fill="none"/>
+      <circle id="arc" cx="120" cy="120" r="105" stroke="var(--fast)" stroke-width="16" fill="none" stroke-linecap="round"
+              stroke-dasharray="659.7" stroke-dashoffset="659.7"/>
+    </svg>
+    <div class="center">
+      <div class="status" id="status">–</div>
+      <div class="big" id="left">--:--</div>
+      <div class="small" id="sub"></div>
+    </div>
+  </div>
+  <div class="info">
+    <div><span class="small">Essen ab</span><b id="eatFrom">–</b></div>
+    <div><span class="small">Essen bis</span><b id="eatTo">–</b></div>
+  </div>
+  <div class="row">
+    <button class="btn sec" id="calendar">📅 Erinnerung in Kalender</button>
+    <button class="btn sec" id="notify">🔔</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Deine Historie</h2>
+  <div class="stats">
+    <div><span class="small">Serie</span><b id="streak">0</b><span class="small">Tage</span></div>
+    <div><span class="small">Geschafft</span><b id="done">0</b><span class="small">von <span id="total">0</span></span></div>
+    <div><span class="small">Ø Dauer</span><b id="avg">–</b><span class="small">Stunden</span></div>
+  </div>
+  <ul id="list"></ul>
+</div>
+</main>
+
+<script>
+const KEY = 'fasten-v1';
+const C = 2 * Math.PI * 105;
+let state = { hours: 16, start: null, notify: false, history: [] };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
+if (!Array.isArray(state.history)) state.history = [];
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const toLocalInput = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const dayKey = d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+const fmtTime = d => {
+  const today = new Date(), tom = new Date(); tom.setDate(today.getDate() + 1);
+  if (d.toDateString() === today.toDateString()) return hm(d);
+  if (d.toDateString() === tom.toDateString()) return 'morgen ' + hm(d);
+  return d.toLocaleDateString('de-DE', { weekday: 'short' }) + ' ' + hm(d);
+};
+const fmtDur = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${pad(Math.floor(s/3600))}:${pad(Math.floor(s%3600/60))}:${pad(s%60)}`; };
+const times = () => {
+  const start = new Date(state.start);
+  return { start, eatFrom: new Date(+start + state.hours * 3600e3), eatTo: new Date(+start + 24 * 3600e3) };
+};
+
+/* ---------- Benachrichtigung (Service Worker) ---------- */
+let swReg = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => swReg = r).catch(() => {});
+function notifyNow(title, body) {
+  if (!state.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body, icon: 'icon-192.png', badge: 'icon-192.png', vibrate: [200, 100, 200], tag: 'fasten' };
+  if (swReg) swReg.showNotification(title, opts); else try { new Notification(title, opts); } catch {}
+}
+
+/* ---------- Historie ---------- */
+function finishFast(end) {
+  if (!state.start) return;
+  const start = new Date(state.start);
+  if (end - start > 60e3) state.history.unshift({ start: start.toISOString(), end: end.toISOString(), goal: state.hours });
+  state.history = state.history.slice(0, 200);
+  state.start = null; state.notifiedFor = null;
+  save();
+}
+function renderHistory() {
+  const h = state.history;
+  const ok = e => (new Date(e.end) - new Date(e.start)) >= e.goal * 3600e3;
+  // Serie: aufeinanderfolgende Tage (nach Enddatum) mit geschafftem Fasten, bis heute oder gestern
+  const okDays = new Set(h.filter(ok).map(e => dayKey(new Date(e.end))));
+  let streak = 0; const d = new Date();
+  if (!okDays.has(dayKey(d))) d.setDate(d.getDate() - 1);
+  while (okDays.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+  $('streak').textContent = streak;
+  $('done').textContent = h.filter(ok).length;
+  $('total').textContent = h.length;
+  $('avg').textContent = h.length ? (h.reduce((s, e) => s + (new Date(e.end) - new Date(e.start)), 0) / h.length / 3600e3).toFixed(1).replace('.', ',') : '–';
+  const list = $('list');
+  list.innerHTML = h.length ? '' : '<li class="empty">Noch keine Fasten abgeschlossen.</li>';
+  h.slice(0, 30).forEach((e, i) => {
+    const s = new Date(e.start), en = new Date(e.end), dur = (en - s) / 3600e3;
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="dot">${ok(e) ? '✅' : '❌'}</span>
+      <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span><br>
+      <span class="small">${s.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })} ${hm(s)} – ${fmtTime(en)}</span></span>
+      <button class="del" aria-label="Löschen">🗑️</button>`;
+    li.querySelector('.del').onclick = () => { if (confirm('Diesen Eintrag löschen?')) { state.history.splice(i, 1); save(); renderHistory(); } };
+    list.appendChild(li);
+  });
+}
+
+/* ---------- Anzeige ---------- */
+function render() {
+  document.querySelectorAll('.modes button').forEach(b => b.classList.toggle('active', +b.dataset.h === state.hours));
+  $('stop').hidden = !state.start;
+  $('now').textContent = state.start ? 'Neu starten' : 'Jetzt fasten';
+  const arc = $('arc');
+  if (!state.start) {
+    $('status').textContent = 'Kein Fasten aktiv'; $('status').style.color = 'var(--muted)';
+    $('left').textContent = '--:--'; $('sub').textContent = 'Startzeit eingeben';
+    $('eatFrom').textContent = $('eatTo').textContent = '–'; arc.style.strokeDashoffset = C; return;
+  }
+  const { start, eatFrom, eatTo } = times(), now = new Date();
+  $('eatFrom').textContent = fmtTime(eatFrom);
+  $('eatTo').textContent = fmtTime(eatTo);
+  if (now < eatFrom) {
+    $('status').textContent = '🌙 Fastenzeit'; $('status').style.color = 'var(--fast)';
+    $('left').textContent = fmtDur(eatFrom - now); $('sub').textContent = 'bis du wieder essen darfst';
+    arc.style.stroke = 'var(--fast)'; arc.style.strokeDashoffset = C * (1 - (now - start) / (eatFrom - start));
+  } else if (now < eatTo) {
+    $('status').textContent = '🍽️ Essenszeit!'; $('status').style.color = 'var(--eat)';
+    $('left').textContent = fmtDur(eatTo - now); $('sub').textContent = 'bis das Essensfenster schließt';
+    arc.style.stroke = 'var(--eat)'; arc.style.strokeDashoffset = C * (1 - (eatTo - now) / (eatTo - eatFrom));
+    if (state.notifiedFor !== state.start) {
+      state.notifiedFor = state.start; save();
+      notifyNow('🍽️ Du darfst wieder essen!', `Essensfenster bis ${fmtTime(eatTo)}`);
+    }
+  } else {
+    // Essensfenster vorbei: Fasten automatisch in die Historie (Ende = Beginn des Essensfensters)
+    finishFast(eatFrom); renderHistory(); render();
+  }
+}
+
+/* ---------- Bedienung ---------- */
+document.querySelectorAll('.modes button').forEach(b => b.onclick = () => { state.hours = +b.dataset.h; save(); render(); });
+$('start').onchange = e => { state.start = e.target.value ? new Date(e.target.value).toISOString() : null; state.notifiedFor = null; save(); render(); };
+$('now').onclick = () => {
+  if (state.start && !confirm('Aktuelles Fasten beenden und neu starten?')) return;
+  if (state.start) finishFast(new Date());
+  const d = new Date(); state.start = d.toISOString(); $('start').value = toLocalInput(d);
+  save(); renderHistory(); render();
+};
+$('stop').onclick = () => {
+  if (!confirm('Fasten jetzt beenden und speichern?')) return;
+  finishFast(new Date()); $('start').value = ''; renderHistory(); render();
+};
+$('calendar').onclick = () => {
+  if (!state.start) return alert('Bitte zuerst eine Startzeit eingeben.');
+  const { eatFrom } = times();
+  const z = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const url = 'https://calendar.google.com/calendar/render?action=TEMPLATE'
+    + '&text=' + encodeURIComponent('🍽️ Fasten vorbei – du darfst essen')
+    + '&dates=' + z(eatFrom) + '/' + z(new Date(+eatFrom + 15 * 60e3))
+    + '&details=' + encodeURIComponent(`${state.hours}/${24 - state.hours}-Fasten geschafft!`);
+  window.open(url, '_blank');
+};
+$('notify').onclick = async () => {
+  if (!('Notification' in window)) return alert('Benachrichtigungen werden hier nicht unterstützt.');
+  const p = await Notification.requestPermission();
+  state.notify = p === 'granted'; save();
+  alert(state.notify ? 'Benachrichtigung aktiv. Sie kommt, wenn die App beim Ablauf geöffnet ist oder du sie wieder öffnest. Für eine sichere Erinnerung bei geschlossener App nutze „Erinnerung in Kalender“.' : 'Benachrichtigungen wurden abgelehnt.');
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+
+if (state.start) $('start').value = toLocalInput(new Date(state.start));
+renderHistory(); render(); setInterval(render, 1000);
+</script>
+</body>
+</html>
