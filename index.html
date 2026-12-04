@@ -64,7 +64,9 @@
   <button class="btn" id="now" style="width:100%;margin-top:12px">🌙 Letzte Mahlzeit jetzt – Fasten starten</button>
   <button class="btn sec" id="shake" style="width:100%;margin-top:10px">🥤 Shake getrunken</button>
   <div class="small" id="shakeInfo" style="margin-top:6px;text-align:center"></div>
-  <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍞 Ich habe früher gegessen</button>
+  <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍽️ Jetzt gegessen</button>
+  <div class="small" id="earlyMore" hidden style="margin-top:6px;text-align:center"><a href="#" id="earlyOther" style="color:var(--muted)">Früher gegessen? Andere Uhrzeit eintragen</a></div>
+  <div class="small" id="ateInfo" hidden style="margin-top:6px;text-align:center"></div>
   <div id="endPanel" hidden style="margin-top:12px;padding:14px;border-radius:14px;background:var(--bg)">
     <label for="endTime" style="margin-top:0" id="endLabel">Wann hast du wieder gegessen?</label>
     <input type="datetime-local" id="endTime">
@@ -210,6 +212,7 @@ function render() {
     state.start = state.eating.to; state.eating = null; save(); $('start').value = toLocalInput(new Date(state.start));
   }
   $('early').hidden = !state.start || !$('endPanel').hidden;
+  $('earlyMore').hidden = $('early').hidden;
   $('now').hidden = !!state.start;
   $('now').textContent = state.eating ? '🌙 Letzte Mahlzeit gegessen – Fasten starten' : '🌙 Letzte Mahlzeit jetzt – Fasten starten';
   renderTip();
@@ -263,7 +266,25 @@ $('now').onclick = () => {
   const d = new Date(); state.start = d.toISOString(); state.eating = null; $('start').value = toLocalInput(d);
   save(); renderHistory(); render();
 };
-$('early').onclick = () => openEnd(-1);
+/* Ein Klick: Fasten endet jetzt und wird gespeichert, mit Rückgängig */
+let undoAte = null;
+$('early').onclick = () => {
+  if (!state.start) return;
+  const before = { start: state.start, eating: state.eating, notifiedFor: state.notifiedFor, len: state.history.length };
+  const goal = state.hours, h = (Date.now() - new Date(state.start)) / 3600e3;
+  finishFast(new Date()); $('start').value = '';
+  undoAte = before;
+  $('ateInfo').innerHTML = `Gespeichert: ${h.toFixed(1).replace('.', ',')} von ${goal} Stunden ${h >= goal ? '✅' : h >= goal - 2 ? '🟡' : '❌'} · <a href="#" id="ateUndo" style="color:var(--muted)">rückgängig</a>`;
+  $('ateInfo').hidden = false; setTimeout(() => { if (undoAte === before) { undoAte = null; $('ateInfo').hidden = true; } }, 15000);
+  $('ateUndo').onclick = ev => {
+    ev.preventDefault(); if (!undoAte) return;
+    if (state.history.length > undoAte.len) state.history.shift();
+    state.start = undoAte.start; state.eating = undoAte.eating; state.notifiedFor = undoAte.notifiedFor; undoAte = null;
+    save(); $('start').value = toLocalInput(new Date(state.start)); $('ateInfo').hidden = true; renderHistory(); render();
+  };
+  renderHistory(); render();
+};
+$('earlyOther').onclick = ev => { ev.preventDefault(); openEnd(-1); };
 /* Ende eintragen: idx = -1 → laufendes Fasten, sonst Eintrag in der Historie ändern */
 let endIdx = -1;
 function openEnd(idx) {
