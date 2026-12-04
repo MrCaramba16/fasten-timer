@@ -58,12 +58,10 @@
     <button data-h="16">16 / 8</button>
     <button data-h="18">18 / 6</button>
   </div>
+  <div id="tip" style="margin-top:14px;padding:12px 14px;border-radius:14px;background:var(--bg);line-height:1.45"></div>
   <label for="start">Letzte Mahlzeit (Fastenbeginn)</label>
   <input type="datetime-local" id="start">
-  <div class="row">
-    <button class="btn" id="now">Jetzt fasten</button>
-    <button class="btn sec" id="stop" hidden>Fasten beenden</button>
-  </div>
+  <button class="btn" id="now" style="width:100%;margin-top:12px">🌙 Letzte Mahlzeit jetzt – Fasten starten</button>
   <button class="btn sec" id="shake" style="width:100%;margin-top:10px">🥤 Shake getrunken</button>
   <div class="small" id="shakeInfo" style="margin-top:6px;text-align:center"></div>
   <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍞 Ich habe früher gegessen</button>
@@ -102,6 +100,13 @@
 </div>
 
 <div class="card">
+  <h2>Dein Rhythmus</h2>
+  <label for="firstMeal" style="margin-top:0">Wann möchtest du normalerweise das erste Mal essen?</label>
+  <input type="time" id="firstMeal">
+  <div class="small" style="margin-top:8px">Daraus rechnet die App aus, bis wann du am Abend vorher fertig gegessen haben solltest.</div>
+</div>
+
+<div class="card">
   <h2>Deine Historie</h2>
   <div class="stats">
     <div><span class="small">Serie</span><b id="streak">0</b><span class="small">Tage</span></div>
@@ -120,6 +125,7 @@ let state = { hours: 16, start: null, notify: false, history: [] };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
 if (!Array.isArray(state.history)) state.history = [];
 if (!Array.isArray(state.shakes)) state.shakes = [];
+if (!state.firstMeal) state.firstMeal = '12:00';
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
 
 const $ = id => document.getElementById(id);
@@ -154,6 +160,9 @@ function finishFast(end) {
   const start = new Date(state.start);
   if (end - start > 60e3) state.history.unshift({ start: start.toISOString(), end: end.toISOString(), goal: state.hours });
   state.history = state.history.slice(0, 200);
+  // Danach läuft das Essensfenster bis 24 h nach Fastenbeginn (gleicher Rhythmus wie geplant)
+  const to = new Date(+start + 24 * 3600e3);
+  state.eating = to > end ? { to: to.toISOString() } : null;
   state.start = null; state.notifiedFor = null;
   save();
 }
@@ -190,46 +199,70 @@ function renderHistory() {
 /* ---------- Anzeige ---------- */
 function render() {
   document.querySelectorAll('.modes button').forEach(b => b.classList.toggle('active', +b.dataset.h === state.hours));
-  $('stop').hidden = !state.start;
-  $('early').hidden = !state.start || new Date() >= times().eatFrom || !$('endPanel').hidden;
-  $('now').textContent = state.start ? 'Neu starten' : 'Jetzt fasten';
-  const arc = $('arc');
-  if (!state.start) {
-    $('status').textContent = 'Kein Fasten aktiv'; $('status').style.color = 'var(--muted)';
-    $('left').textContent = '--:--'; $('sub').textContent = 'Startzeit eingeben';
-    $('eatFrom').textContent = $('eatTo').textContent = '–'; arc.style.strokeDashoffset = C; return;
+  const now = new Date(), arc = $('arc');
+  // Fastenzeit vorbei → automatisch als geschafft speichern, Essensfenster beginnt
+  if (state.start && now >= times().eatFrom) {
+    const { eatFrom, eatTo } = times(); finishFast(eatFrom); renderHistory();
+    if (state.notifiedFor !== 'x' + eatFrom.toISOString()) { state.notifiedFor = 'x' + eatFrom.toISOString(); save(); notifyNow('🍽️ Du darfst wieder essen!', `Essensfenster bis ${fmtTime(eatTo)}`); }
   }
-  const { start, eatFrom, eatTo } = times(), now = new Date();
-  $('eatFrom').textContent = fmtTime(eatFrom);
-  $('eatTo').textContent = fmtTime(eatTo);
-  if (now < eatFrom) {
+  // Essensfenster vorbei, ohne dass du „Fasten starten“ getippt hast → Fasten startet automatisch zum geplanten Zeitpunkt
+  if (!state.start && state.eating && now >= new Date(state.eating.to)) {
+    state.start = state.eating.to; state.eating = null; save(); $('start').value = toLocalInput(new Date(state.start));
+  }
+  $('early').hidden = !state.start || !$('endPanel').hidden;
+  $('now').hidden = !!state.start;
+  $('now').textContent = state.eating ? '🌙 Letzte Mahlzeit gegessen – Fasten starten' : '🌙 Letzte Mahlzeit jetzt – Fasten starten';
+  renderTip();
+  if (state.start) {
+    const { start, eatFrom, eatTo } = times();
+    $('eatFrom').textContent = fmtTime(eatFrom); $('eatTo').textContent = fmtTime(eatTo);
     $('status').textContent = '🌙 Fastenzeit'; $('status').style.color = 'var(--fast)';
     $('left').textContent = fmtDur(eatFrom - now); $('sub').textContent = 'bis du wieder essen darfst';
     arc.style.stroke = 'var(--fast)'; arc.style.strokeDashoffset = C * (1 - (now - start) / (eatFrom - start));
-  } else if (now < eatTo) {
-    $('status').textContent = '🍽️ Essenszeit!'; $('status').style.color = 'var(--eat)';
-    $('left').textContent = fmtDur(eatTo - now); $('sub').textContent = 'bis das Essensfenster schließt';
-    arc.style.stroke = 'var(--eat)'; arc.style.strokeDashoffset = C * (1 - (eatTo - now) / (eatTo - eatFrom));
-    if (state.notifiedFor !== state.start) {
-      state.notifiedFor = state.start; save();
-      notifyNow('🍽️ Du darfst wieder essen!', `Essensfenster bis ${fmtTime(eatTo)}`);
-    }
+  } else if (state.eating) {
+    const to = new Date(state.eating.to), from = new Date(+to - (24 - state.hours) * 3600e3);
+    $('eatFrom').textContent = 'jetzt'; $('eatTo').textContent = fmtTime(to);
+    $('status').textContent = '🍽️ Essenszeit'; $('status').style.color = 'var(--eat)';
+    $('left').textContent = fmtDur(to - now); $('sub').textContent = 'bis du wieder fasten solltest';
+    arc.style.stroke = 'var(--eat)'; arc.style.strokeDashoffset = C * (1 - Math.max(0, Math.min(1, (to - now) / (to - from))));
   } else {
-    // Essensfenster vorbei: Fasten automatisch in die Historie (Ende = Beginn des Essensfensters)
-    finishFast(eatFrom); renderHistory(); render();
+    $('status').textContent = 'Kein Fasten aktiv'; $('status').style.color = 'var(--muted)';
+    $('left').textContent = '--:--'; $('sub').textContent = 'Nach der letzten Mahlzeit starten';
+    $('eatFrom').textContent = $('eatTo').textContent = '–'; arc.style.strokeDashoffset = C;
   }
 }
 
+/* ---------- Empfehlung: bis wann essen? ---------- */
+const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const fromMin = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`; };
+function learnedFirstMeal() {
+  // Median der tatsächlichen Essenszeiten (Fastenende) aus den letzten 14 Einträgen
+  const m = state.history.slice(0, 14).map(e => { const d = new Date(e.end); return d.getHours() * 60 + d.getMinutes(); }).sort((a, b) => a - b);
+  return m.length >= 3 ? m[Math.floor(m.length / 2)] : null;
+}
+function renderTip() {
+  if (document.activeElement !== $('firstMeal')) $('firstMeal').value = state.firstMeal;
+  const first = toMin(state.firstMeal), last = first - state.hours * 60, learned = learnedFirstMeal();
+  let html;
+  if (state.start) html = `💡 Halte bis <b>${fmtTime(times().eatFrom)}</b> durch. Wasser, ungesüßter Tee und schwarzer Kaffee sind erlaubt.`;
+  else html = `💡 Damit du um <b>${state.firstMeal}</b> wieder essen darfst, sei bis <b>${fromMin(last)} Uhr</b> mit dem Essen fertig (${state.hours}/${24 - state.hours}).`;
+  if (learned !== null && Math.abs(learned - first) >= 30) {
+    html += learned < first
+      ? `<br><span class="small">Laut deiner Historie isst du meist schon gegen <b>${fromMin(learned)}</b>. Dann wäre <b>${fromMin(learned - state.hours * 60)} Uhr</b> als letzte Mahlzeit realistischer – oder du stellst die Essenszeit unten passend ein.</span>`
+      : `<br><span class="small">Laut deiner Historie isst du meist erst gegen <b>${fromMin(learned)}</b> – du hättest also abends noch Spielraum.</span>`;
+  }
+  $('tip').innerHTML = html;
+}
+$('firstMeal').onchange = e => { if (e.target.value) { state.firstMeal = e.target.value; save(); renderTip(); } };
+
 /* ---------- Bedienung ---------- */
 document.querySelectorAll('.modes button').forEach(b => b.onclick = () => { state.hours = +b.dataset.h; save(); render(); });
-$('start').onchange = e => { state.start = e.target.value ? new Date(e.target.value).toISOString() : null; state.notifiedFor = null; save(); render(); };
+$('start').onchange = e => { if (!e.target.value) return; state.start = new Date(e.target.value).toISOString(); state.eating = null; state.notifiedFor = null; save(); render(); };
 $('now').onclick = () => {
-  if (state.start && !confirm('Aktuelles Fasten beenden und neu starten?')) return;
-  if (state.start) finishFast(new Date());
-  const d = new Date(); state.start = d.toISOString(); $('start').value = toLocalInput(d);
+  if (state.start) return;
+  const d = new Date(); state.start = d.toISOString(); state.eating = null; $('start').value = toLocalInput(d);
   save(); renderHistory(); render();
 };
-$('stop').onclick = () => openEnd(-1);
 $('early').onclick = () => openEnd(-1);
 /* Ende eintragen: idx = -1 → laufendes Fasten, sonst Eintrag in der Historie ändern */
 let endIdx = -1;
