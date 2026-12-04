@@ -64,6 +64,16 @@
     <button class="btn" id="now">Jetzt fasten</button>
     <button class="btn sec" id="stop" hidden>Fasten beenden</button>
   </div>
+  <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍞 Ich habe früher gegessen</button>
+  <div id="endPanel" hidden style="margin-top:12px;padding:14px;border-radius:14px;background:var(--bg)">
+    <label for="endTime" style="margin-top:0" id="endLabel">Wann hast du wieder gegessen?</label>
+    <input type="datetime-local" id="endTime">
+    <div class="small" id="endInfo" style="margin-top:8px"></div>
+    <div class="row">
+      <button class="btn" id="endSave">Speichern</button>
+      <button class="btn sec" id="endCancel">Abbrechen</button>
+    </div>
+  </div>
 </div>
 
 <div class="card">
@@ -93,10 +103,11 @@
   <h2>Deine Historie</h2>
   <div class="stats">
     <div><span class="small">Serie</span><b id="streak">0</b><span class="small">Tage</span></div>
-    <div><span class="small">Geschafft</span><b id="done">0</b><span class="small">von <span id="total">0</span></span></div>
+    <div><span class="small">Geschafft</span><b id="done">0</b><span class="small">von <span id="total">0</span> · 🟡 <span id="almost">0</span></span></div>
     <div><span class="small">Ø Dauer</span><b id="avg">–</b><span class="small">Stunden</span></div>
   </div>
   <ul id="list"></ul>
+  <div class="small" style="margin-top:8px">✅ geschafft · 🟡 bis 2 Stunden zu kurz · ❌ deutlich zu kurz · ✏️ Ende nachträglich ändern</div>
 </div>
 </main>
 
@@ -146,6 +157,7 @@ function finishFast(end) {
 function renderHistory() {
   const h = state.history;
   const ok = e => (new Date(e.end) - new Date(e.start)) >= e.goal * 3600e3;
+  const icon = e => { const h = (new Date(e.end) - new Date(e.start)) / 3600e3; return h >= e.goal ? '✅' : h >= e.goal - 2 ? '🟡' : '❌'; };
   // Serie: aufeinanderfolgende Tage (nach Enddatum) mit geschafftem Fasten, bis heute oder gestern
   const okDays = new Set(h.filter(ok).map(e => dayKey(new Date(e.end))));
   let streak = 0; const d = new Date();
@@ -154,17 +166,20 @@ function renderHistory() {
   $('streak').textContent = streak;
   $('done').textContent = h.filter(ok).length;
   $('total').textContent = h.length;
+  $('almost') && ($('almost').textContent = h.filter(e => icon(e) === '🟡').length);
   $('avg').textContent = h.length ? (h.reduce((s, e) => s + (new Date(e.end) - new Date(e.start)), 0) / h.length / 3600e3).toFixed(1).replace('.', ',') : '–';
   const list = $('list');
   list.innerHTML = h.length ? '' : '<li class="empty">Noch keine Fasten abgeschlossen.</li>';
   h.slice(0, 30).forEach((e, i) => {
     const s = new Date(e.start), en = new Date(e.end), dur = (en - s) / 3600e3;
     const li = document.createElement('li');
-    li.innerHTML = `<span class="dot">${ok(e) ? '✅' : '❌'}</span>
+    li.innerHTML = `<span class="dot">${icon(e)}</span>
       <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span><br>
       <span class="small">${s.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })} ${hm(s)} – ${fmtTime(en)}</span></span>
+      <button class="del edit" aria-label="Ende ändern">✏️</button>
       <button class="del" aria-label="Löschen">🗑️</button>`;
-    li.querySelector('.del').onclick = () => { if (confirm('Diesen Eintrag löschen?')) { state.history.splice(i, 1); save(); renderHistory(); } };
+    li.querySelector('.edit').onclick = () => openEnd(i);
+    li.querySelector('.del:not(.edit)').onclick = () => { if (confirm('Diesen Eintrag löschen?')) { state.history.splice(i, 1); save(); renderHistory(); } };
     list.appendChild(li);
   });
 }
@@ -173,6 +188,7 @@ function renderHistory() {
 function render() {
   document.querySelectorAll('.modes button').forEach(b => b.classList.toggle('active', +b.dataset.h === state.hours));
   $('stop').hidden = !state.start;
+  $('early').hidden = !state.start || new Date() >= times().eatFrom || !$('endPanel').hidden;
   $('now').textContent = state.start ? 'Neu starten' : 'Jetzt fasten';
   const arc = $('arc');
   if (!state.start) {
@@ -210,9 +226,32 @@ $('now').onclick = () => {
   const d = new Date(); state.start = d.toISOString(); $('start').value = toLocalInput(d);
   save(); renderHistory(); render();
 };
-$('stop').onclick = () => {
-  if (!confirm('Fasten jetzt beenden und speichern?')) return;
-  finishFast(new Date()); $('start').value = ''; renderHistory(); render();
+$('stop').onclick = () => openEnd(-1);
+$('early').onclick = () => openEnd(-1);
+/* Ende eintragen: idx = -1 → laufendes Fasten, sonst Eintrag in der Historie ändern */
+let endIdx = -1;
+function openEnd(idx) {
+  endIdx = idx;
+  const e = idx >= 0 ? state.history[idx] : null;
+  $('endLabel').textContent = e ? 'Wann hast du bei diesem Fasten wieder gegessen?' : 'Wann hast du wieder gegessen?';
+  $('endTime').value = toLocalInput(e ? new Date(e.end) : new Date());
+  $('endPanel').hidden = false; updEndInfo(); render();
+  $('endPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function endStart() { return new Date(endIdx >= 0 ? state.history[endIdx].start : state.start); }
+function updEndInfo() {
+  const end = new Date($('endTime').value), h = (end - endStart()) / 3600e3, goal = endIdx >= 0 ? state.history[endIdx].goal : state.hours;
+  $('endInfo').textContent = isNaN(h) ? '' : h <= 0 ? 'Die Zeit liegt vor dem Fastenbeginn.' : end - new Date() > 60e3 ? 'Die Zeit liegt in der Zukunft.'
+    : `Das wären ${h.toFixed(1).replace('.', ',')} von ${goal} Stunden ${h >= goal ? '✅' : h >= goal - 2 ? '🟡 – knapp, trotzdem gut!' : '❌ – nicht schlimm, morgen ist ein neuer Versuch.'}`;
+}
+$('endTime').oninput = updEndInfo;
+$('endCancel').onclick = () => { $('endPanel').hidden = true; render(); };
+$('endSave').onclick = () => {
+  const end = new Date($('endTime').value);
+  if (isNaN(end) || end <= endStart() || end - new Date() > 60e3) return updEndInfo();
+  if (endIdx >= 0) { state.history[endIdx].end = end.toISOString(); save(); }
+  else { finishFast(end); $('start').value = ''; }
+  $('endPanel').hidden = true; renderHistory(); render();
 };
 $('calendar').onclick = () => {
   if (!state.start) return alert('Bitte zuerst eine Startzeit eingeben.');
