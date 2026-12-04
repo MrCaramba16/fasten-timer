@@ -45,6 +45,16 @@
   li { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--line); }
   li .dot { font-size:1.2rem; }
   li .what { flex:1; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chips button { flex:1 1 30%; padding:12px 6px; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--text); font-size:.95rem; font-weight:600; }
+  .chips button:active { background:var(--line); }
+  input[type=text] { width:100%; padding:12px; font-size:1rem; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  .wk { width:100%; border-collapse:collapse; font-size:.85rem; text-align:center; }
+  .wk th, .wk td { padding:7px 2px; border-top:1px solid var(--line); }
+  .wk th { color:var(--muted); font-weight:600; }
+  .wk td:first-child, .wk th:first-child { text-align:left; }
+  .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--fast); }
   li .del { background:none; border:none; color:var(--muted); font-size:1.1rem; padding:6px; }
   .empty { color:var(--muted); text-align:center; padding:10px 0; }
 </style>
@@ -67,6 +77,12 @@
   <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍽️ Jetzt gegessen</button>
   <div class="small" id="earlyMore" hidden style="margin-top:6px;text-align:center"><a href="#" id="earlyOther" style="color:var(--muted)">Früher gegessen? Andere Uhrzeit eintragen</a></div>
   <div class="small" id="ateInfo" hidden style="margin-top:6px;text-align:center"></div>
+  <div id="reasonPanel" hidden style="margin-top:12px;padding:14px;border-radius:14px;background:var(--bg)">
+    <div style="font-weight:700;margin-bottom:4px">Was war heute los?</div>
+    <div class="small" style="margin-bottom:10px">Kein Vorwurf – so siehst du mit der Zeit, was dich am häufigsten rausbringt.</div>
+    <div class="chips" id="reasonChips"></div>
+    <div style="text-align:center;margin-top:8px"><a href="#" id="reasonSkip" class="small" style="color:var(--muted)">Überspringen</a></div>
+  </div>
   <div id="endPanel" hidden style="margin-top:12px;padding:14px;border-radius:14px;background:var(--bg)">
     <label for="endTime" style="margin-top:0" id="endLabel">Wann hast du wieder gegessen?</label>
     <input type="datetime-local" id="endTime">
@@ -102,6 +118,28 @@
 </div>
 
 <div class="card">
+  <h2>Mahlzeit eintragen</h2>
+  <div class="chips" id="mealChips"></div>
+  <input type="text" id="mealNote" placeholder="Notiz (optional), z. B. Kantine, Pizza …" style="margin-top:10px">
+  <div class="small" id="mealInfo" style="margin-top:8px"></div>
+  <ul id="mealList" style="margin-top:6px"></ul>
+</div>
+
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h2 style="margin:0">Wochenübersicht</h2>
+    <div><button class="del" id="wkPrev" style="background:none;border:none;color:var(--text);font-size:1.2rem;padding:6px">‹</button>
+    <button class="del" id="wkNext" style="background:none;border:none;color:var(--text);font-size:1.2rem;padding:6px">›</button></div>
+  </div>
+  <div class="small" id="wkTitle" style="margin:4px 0 8px"></div>
+  <table class="wk" id="wkTable"></table>
+  <h2 style="margin-top:18px">Nach Wochentag <span class="small">(letzte 8 Wochen)</span></h2>
+  <table class="wk" id="dowTable"></table>
+  <h2 style="margin-top:18px">Was dich rausbringt</h2>
+  <div id="reasonStats" class="small"></div>
+</div>
+
+<div class="card">
   <h2>Dein Rhythmus</h2>
   <label for="firstMeal" style="margin-top:0">Wann möchtest du normalerweise das erste Mal essen?</label>
   <input type="time" id="firstMeal">
@@ -128,6 +166,7 @@ try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch
 if (!Array.isArray(state.history)) state.history = [];
 if (!Array.isArray(state.shakes)) state.shakes = [];
 if (!state.firstMeal) state.firstMeal = '12:00';
+if (!Array.isArray(state.meals)) state.meals = [];
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
 
 const $ = id => document.getElementById(id);
@@ -160,7 +199,10 @@ function notifyNow(title, body) {
 function finishFast(end) {
   if (!state.start) return;
   const start = new Date(state.start);
-  if (end - start > 60e3) state.history.unshift({ start: start.toISOString(), end: end.toISOString(), goal: state.hours });
+  if (end - start > 60e3) {
+    state.history.unshift({ start: start.toISOString(), end: end.toISOString(), goal: state.hours });
+    if (end - start < state.hours * 3600e3) state.askReason = state.history[0].start;
+  }
   state.history = state.history.slice(0, 200);
   // Danach läuft das Essensfenster bis 24 h nach Fastenbeginn (gleicher Rhythmus wie geplant)
   const to = new Date(+start + 24 * 3600e3);
@@ -188,7 +230,7 @@ function renderHistory() {
     const s = new Date(e.start), en = new Date(e.end), dur = (en - s) / 3600e3;
     const li = document.createElement('li');
     li.innerHTML = `<span class="dot">${icon(e)}</span>
-      <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span>${state.shakes.some(x => dayKey(new Date(x)) === dayKey(en)) ? ' 🥤' : ''}<br>
+      <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span>${state.shakes.some(x => dayKey(new Date(x)) === dayKey(en)) ? ' 🥤' : ''}${e.reason ? ` <span class="small">· ${REASONS[e.reason] || e.reason}</span>` : ''}<br>
       <span class="small">${s.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })} ${hm(s)} – ${fmtTime(en)}</span></span>
       <button class="del edit" aria-label="Ende ändern">✏️</button>
       <button class="del" aria-label="Löschen">🗑️</button>`;
@@ -196,6 +238,7 @@ function renderHistory() {
     li.querySelector('.del:not(.edit)').onclick = () => { if (confirm('Diesen Eintrag löschen?')) { state.history.splice(i, 1); save(); renderHistory(); } };
     list.appendChild(li);
   });
+  if (typeof renderWeek === 'function' && document.getElementById('wkTable')) try { renderWeek(); } catch {}
 }
 
 /* ---------- Anzeige ---------- */
@@ -343,7 +386,86 @@ $('notify').onclick = async () => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 
 if (state.start) $('start').value = toLocalInput(new Date(state.start));
-renderHistory(); renderShake(); render(); setInterval(render, 1000);
+/* ---------- Mahlzeiten-Tagebuch ---------- */
+const MEALS = { healthy:'🥗 Gesund', normal:'🍝 Normal', snack:'🍫 Snack/Süßes' };
+const REASONS = { hunger:'😋 Hunger', stress:'😤 Stress', social:'👥 Gesellschaft', bored:'😐 Langeweile', tired:'😴 Müdigkeit', other:'❔ Sonstiges' };
+$('mealChips').innerHTML = Object.entries(MEALS).map(([k, v]) => `<button data-meal="${k}">${v}</button>`).join('');
+document.querySelectorAll('[data-meal]').forEach(b => b.onclick = () => {
+  const note = $('mealNote').value.trim();
+  state.meals.unshift({ t: new Date().toISOString(), kind: b.dataset.meal, note }); state.meals = state.meals.slice(0, 1500);
+  $('mealNote').value = ''; save();
+  // Essen während der Fastenzeit beendet das Fasten (ehrlich mitzählen)
+  if (state.start && new Date() < times().eatFrom) { $('early').click(); $('mealInfo').textContent = `${MEALS[b.dataset.meal]} eingetragen – damit endet dein Fasten.`; }
+  else $('mealInfo').textContent = `${MEALS[b.dataset.meal]} um ${hm(new Date())} eingetragen.`;
+  renderMeals(); renderWeek();
+});
+function renderMeals() {
+  const today = state.meals.map((m, i) => ({ ...m, i })).filter(m => dayKey(new Date(m.t)) === dayKey(new Date()));
+  $('mealList').innerHTML = today.length ? today.map(m => `<li><span class="what">${MEALS[m.kind]} <span class="small">${hm(new Date(m.t))}${m.note ? ' · ' + m.note.replace(/[<>&]/g, '') : ''}</span></span><button class="del" data-mdel="${m.i}" aria-label="Löschen">🗑️</button></li>`).join('')
+    : '<li class="empty" style="border:none">Heute noch nichts eingetragen.</li>';
+  document.querySelectorAll('[data-mdel]').forEach(b => b.onclick = () => {
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Löschen?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = '🗑️'; } }, 3000); return; }
+    state.meals.splice(+b.dataset.mdel, 1); save(); renderMeals(); renderWeek();
+  });
+}
+
+/* ---------- Grund bei zu kurzem Fasten ---------- */
+$('reasonChips').innerHTML = Object.entries(REASONS).map(([k, v]) => `<button data-reason="${k}">${v}</button>`).join('');
+document.querySelectorAll('[data-reason]').forEach(b => b.onclick = () => {
+  const e = state.history.find(x => x.start === state.askReason); if (e) e.reason = b.dataset.reason;
+  state.askReason = null; save(); renderReason(); renderHistory(); renderWeek();
+});
+$('reasonSkip').onclick = ev => { ev.preventDefault(); state.askReason = null; save(); renderReason(); };
+function renderReason() { $('reasonPanel').hidden = !state.askReason || !state.history.some(x => x.start === state.askReason); }
+
+/* ---------- Wochenübersicht ---------- */
+let wkOffset = 0;
+const DOW = ['Mo','Di','Mi','Do','Fr','Sa','So'];
+const mondayOf = d => { const x = new Date(d); x.setHours(0,0,0,0); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; };
+const icon = e => { const h = (new Date(e.end) - new Date(e.start)) / 3600e3; return h >= e.goal ? '✅' : h >= e.goal - 2 ? '🟡' : '❌'; };
+function dayData(d) {
+  const k = dayKey(d);
+  const fast = state.history.find(e => dayKey(new Date(e.end)) === k);
+  const meals = state.meals.filter(m => dayKey(new Date(m.t)) === k);
+  return { fast, meals: meals.filter(m => m.kind !== 'snack').length, snacks: meals.filter(m => m.kind === 'snack').length,
+           shakes: state.shakes.filter(x => dayKey(new Date(x)) === k).length };
+}
+function renderWeek() {
+  const mon = mondayOf(new Date()); mon.setDate(mon.getDate() + wkOffset * 7);
+  const sun = new Date(mon); sun.setDate(sun.getDate() + 6);
+  const f = d => d.toLocaleDateString('de-DE', { day:'2-digit', month:'2-digit' });
+  $('wkTitle').textContent = (wkOffset === 0 ? 'Diese Woche' : wkOffset === -1 ? 'Letzte Woche' : `vor ${-wkOffset} Wochen`) + ` · ${f(mon)} – ${f(sun)}`;
+  $('wkNext').disabled = wkOffset >= 0; $('wkNext').style.opacity = wkOffset >= 0 ? .3 : 1;
+  let rows = '<tr><th>Tag</th><th>Fasten</th><th>🍽️</th><th>🍫</th><th>🥤</th></tr>';
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(mon); d.setDate(d.getDate() + i); const x = dayData(d), future = d > new Date();
+    const fs = x.fast ? `${icon(x.fast)} ${((new Date(x.fast.end) - new Date(x.fast.start)) / 3600e3).toFixed(1).replace('.', ',')} h` : future ? '' : '–';
+    rows += `<tr style="${dayKey(d) === dayKey(new Date()) ? 'font-weight:700' : ''}${future ? ';opacity:.4' : ''}"><td>${DOW[i]} ${d.getDate()}.</td><td>${fs}</td><td>${x.meals || ''}</td><td>${x.snacks || ''}</td><td>${x.shakes || ''}</td></tr>`;
+  }
+  $('wkTable').innerHTML = rows;
+  // Nach Wochentag, letzte 8 Wochen
+  const since = mondayOf(new Date()); since.setDate(since.getDate() - 7 * 7);
+  const stats = DOW.map(() => ({ fasts: 0, ok: 0, snacks: 0, days: 0 }));
+  for (let d = new Date(since); d <= new Date(); d.setDate(d.getDate() + 1)) {
+    const x = dayData(d), s = stats[(d.getDay() + 6) % 7]; s.days++; s.snacks += x.snacks;
+    if (x.fast) { s.fasts++; if (icon(x.fast) === '✅') s.ok++; }
+  }
+  $('dowTable').innerHTML = '<tr><th>Tag</th><th style="width:45%">Fasten geschafft</th><th>Ø 🍫</th></tr>' + stats.map((s, i) => {
+    const pct = s.fasts ? Math.round(100 * s.ok / s.fasts) : null;
+    return `<tr><td>${DOW[i]}</td><td>${pct === null ? '<span class="small">–</span>' : `<div style="display:flex;align-items:center;gap:6px"><div class="bar" style="flex:1"><i style="width:${pct}%"></i></div><span>${pct} %</span></div>`}</td><td>${s.days ? (s.snacks / s.days).toFixed(1).replace('.', ',') : '–'}</td></tr>`;
+  }).join('');
+  // Gründe
+  const cnt = {}; state.history.forEach(e => { if (e.reason) cnt[e.reason] = (cnt[e.reason] || 0) + 1; });
+  const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+  $('reasonStats').innerHTML = top.length ? top.map(([k, n], i) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span style="color:var(--text)">${i === 0 ? '<b>' : ''}${REASONS[k]}${i === 0 ? '</b>' : ''}</span><span>${n}×</span></div>`).join('')
+    : 'Noch keine Gründe eingetragen. Wenn ein Fasten zu kurz ist, fragt die App kurz nach.';
+}
+$('wkPrev').onclick = () => { wkOffset--; renderWeek(); };
+$('wkNext').onclick = () => { if (wkOffset < 0) { wkOffset++; renderWeek(); } };
+
+const _render = render;
+render = function () { _render(); renderReason(); };
+renderHistory(); renderShake(); renderMeals(); renderWeek(); render(); setInterval(render, 1000);
 </script>
 </body>
 </html>
