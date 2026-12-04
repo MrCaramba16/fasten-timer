@@ -64,6 +64,8 @@
     <button class="btn" id="now">Jetzt fasten</button>
     <button class="btn sec" id="stop" hidden>Fasten beenden</button>
   </div>
+  <button class="btn sec" id="shake" style="width:100%;margin-top:10px">🥤 Shake getrunken</button>
+  <div class="small" id="shakeInfo" style="margin-top:6px;text-align:center"></div>
   <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍞 Ich habe früher gegessen</button>
   <div id="endPanel" hidden style="margin-top:12px;padding:14px;border-radius:14px;background:var(--bg)">
     <label for="endTime" style="margin-top:0" id="endLabel">Wann hast du wieder gegessen?</label>
@@ -117,6 +119,7 @@ const C = 2 * Math.PI * 105;
 let state = { hours: 16, start: null, notify: false, history: [] };
 try { Object.assign(state, JSON.parse(localStorage.getItem(KEY)) || {}); } catch {}
 if (!Array.isArray(state.history)) state.history = [];
+if (!Array.isArray(state.shakes)) state.shakes = [];
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
 
 const $ = id => document.getElementById(id);
@@ -174,7 +177,7 @@ function renderHistory() {
     const s = new Date(e.start), en = new Date(e.end), dur = (en - s) / 3600e3;
     const li = document.createElement('li');
     li.innerHTML = `<span class="dot">${icon(e)}</span>
-      <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span><br>
+      <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span>${state.shakes.some(x => dayKey(new Date(x)) === dayKey(en)) ? ' 🥤' : ''}<br>
       <span class="small">${s.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })} ${hm(s)} – ${fmtTime(en)}</span></span>
       <button class="del edit" aria-label="Ende ändern">✏️</button>
       <button class="del" aria-label="Löschen">🗑️</button>`;
@@ -245,13 +248,27 @@ function updEndInfo() {
     : `Das wären ${h.toFixed(1).replace('.', ',')} von ${goal} Stunden ${h >= goal ? '✅' : h >= goal - 2 ? '🟡 – knapp, trotzdem gut!' : '❌ – nicht schlimm, morgen ist ein neuer Versuch.'}`;
 }
 $('endTime').oninput = updEndInfo;
+/* Shake: zählt als Mahlzeit. Während der Fastenzeit beendet er das Fasten. */
+function renderShake() {
+  const mon = new Date(); mon.setHours(0,0,0,0); mon.setDate(mon.getDate() - (mon.getDay() + 6) % 7);
+  const week = state.shakes.filter(x => new Date(x) >= mon).length;
+  const today = state.shakes.filter(x => dayKey(new Date(x)) === dayKey(new Date()));
+  $('shakeInfo').innerHTML = (today.length ? `Heute um ${hm(new Date(today[0]))} eingetragen · <a href="#" id="shakeUndo" style="color:var(--muted)">rückgängig</a> · ` : '') + `Diese Woche: ${week} 🥤`;
+  const u = document.getElementById('shakeUndo');
+  if (u) u.onclick = ev => { ev.preventDefault(); state.shakes.splice(state.shakes.indexOf(today[0]), 1); save(); renderShake(); renderHistory(); };
+}
+$('shake').onclick = () => {
+  const now = new Date(), fasting = state.start && now < times().eatFrom;
+  state.shakes.unshift(now.toISOString()); state.shakes = state.shakes.slice(0, 400); save(); renderShake();
+  if (fasting) { openEnd(-1); $('endLabel').textContent = 'Der Shake beendet dein Fasten. Wann hast du ihn getrunken?'; }
+};
 $('endCancel').onclick = () => { $('endPanel').hidden = true; render(); };
 $('endSave').onclick = () => {
   const end = new Date($('endTime').value);
   if (isNaN(end) || end <= endStart() || end - new Date() > 60e3) return updEndInfo();
   if (endIdx >= 0) { state.history[endIdx].end = end.toISOString(); save(); }
   else { finishFast(end); $('start').value = ''; }
-  $('endPanel').hidden = true; renderHistory(); render();
+  $('endPanel').hidden = true; renderHistory(); renderShake(); render();
 };
 $('calendar').onclick = () => {
   if (!state.start) return alert('Bitte zuerst eine Startzeit eingeben.');
@@ -272,7 +289,7 @@ $('notify').onclick = async () => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 
 if (state.start) $('start').value = toLocalInput(new Date(state.start));
-renderHistory(); render(); setInterval(render, 1000);
+renderHistory(); renderShake(); render(); setInterval(render, 1000);
 </script>
 </body>
 </html>
