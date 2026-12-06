@@ -121,7 +121,11 @@
 <div class="card">
   <h2>Mahlzeit eintragen</h2>
   <div class="chips" id="mealChips"></div>
-  <input type="text" id="mealNote" placeholder="Notiz (optional), z. B. Kantine, Pizza …" style="margin-top:10px">
+  <div class="row" style="margin-top:10px">
+    <input type="time" id="mealTime" style="flex:0 0 7.5em" aria-label="Uhrzeit (leer = jetzt)">
+    <input type="text" id="mealNote" placeholder="Notiz (optional)">
+  </div>
+  <div class="small" style="margin-top:4px">Uhrzeit leer lassen = jetzt. Für später nachtragen: erst Uhrzeit wählen, dann Knopf tippen.</div>
   <div class="small" id="mealInfo" style="margin-top:8px"></div>
   <ul id="mealList" style="margin-top:6px"></ul>
 </div>
@@ -413,11 +417,24 @@ const REASONS = { hunger:'😋 Hunger', stress:'😤 Stress', social:'👥 Gesel
 $('mealChips').innerHTML = Object.entries(MEALS).map(([k, v]) => `<button data-meal="${k}">${v}</button>`).join('');
 document.querySelectorAll('[data-meal]').forEach(b => b.onclick = () => {
   const note = $('mealNote').value.trim();
-  state.meals.unshift({ t: new Date().toISOString(), kind: b.dataset.meal, note }); state.meals = state.meals.slice(0, 1500);
-  $('mealNote').value = ''; save();
-  // Essen während der Fastenzeit beendet das Fasten (ehrlich mitzählen)
-  if (state.start && new Date() < times().eatFrom) { $('early').click(); $('mealInfo').textContent = `${MEALS[b.dataset.meal]} eingetragen – damit endet dein Fasten.`; }
-  else $('mealInfo').textContent = `${MEALS[b.dataset.meal]} um ${hm(new Date())} eingetragen.`;
+  let t = new Date();
+  if ($('mealTime').value) { const [hh, mm] = $('mealTime').value.split(':').map(Number); t = new Date(); t.setHours(hh, mm, 0, 0); if (t > new Date()) t.setDate(t.getDate() - 1); }
+  state.meals.unshift({ t: t.toISOString(), kind: b.dataset.meal, note }); state.meals.sort((a, c) => new Date(c.t) - new Date(a.t)); state.meals = state.meals.slice(0, 1500);
+  $('mealNote').value = ''; $('mealTime').value = ''; save();
+  // Essen während der Fastenzeit beendet das Fasten (ehrlich mitzählen, zur eingetragenen Uhrzeit)
+  if (state.start && t < times().eatFrom && t > new Date(state.start)) {
+    finishFast(t); $('start').value = ''; renderHistory(); render();
+    $('mealInfo').textContent = `${MEALS[b.dataset.meal]} um ${hm(t)} eingetragen – damit endete dein Fasten.`;
+  } else {
+    // Fasten wurde schon (automatisch) gespeichert, aber die Mahlzeit lag davor → Eintrag ehrlich korrigieren
+    const last = state.history.find(e => t > new Date(e.start) && t < new Date(e.end));
+    if (last) {
+      last.end = t.toISOString(); const h = (t - new Date(last.start)) / 3600e3;
+      if (h < last.goal) state.askReason = last.start;
+      save(); renderHistory(); render();
+      $('mealInfo').textContent = `${MEALS[b.dataset.meal]} um ${hm(t)} eingetragen – Fasten korrigiert auf ${h.toFixed(1).replace('.', ',')} Stunden.`;
+    } else $('mealInfo').textContent = `${MEALS[b.dataset.meal]} um ${hm(t)} eingetragen.`;
+  }
   renderMeals(); renderWeek();
 });
 function renderMeals() {
