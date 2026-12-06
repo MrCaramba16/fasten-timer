@@ -72,6 +72,7 @@
   <label for="start">Letzte Mahlzeit (Fastenbeginn)</label>
   <input type="datetime-local" id="start">
   <button class="btn" id="now" style="width:100%;margin-top:12px">🌙 Letzte Mahlzeit jetzt – Fasten starten</button>
+  <button class="btn sec" id="skipBtn" style="width:100%;margin-top:10px">⛔ Heute nicht gefastet</button>
   <button class="btn sec" id="shake" style="width:100%;margin-top:10px">🥤 Shake getrunken</button>
   <div class="small" id="shakeInfo" style="margin-top:6px;text-align:center"></div>
   <button class="btn sec" id="early" hidden style="width:100%;margin-top:10px">🍽️ Jetzt gegessen</button>
@@ -150,11 +151,11 @@
   <h2>Deine Historie</h2>
   <div class="stats">
     <div><span class="small">Serie</span><b id="streak">0</b><span class="small">Tage</span></div>
-    <div><span class="small">Geschafft</span><b id="done">0</b><span class="small">von <span id="total">0</span> · 🟡 <span id="almost">0</span></span></div>
+    <div><span class="small">Geschafft</span><b id="done">0</b><span class="small">von <span id="total">0</span> · 🟡 <span id="almost">0</span> · ⛔ <span id="skips">0</span></span></div>
     <div><span class="small">Ø Dauer</span><b id="avg">–</b><span class="small">Stunden</span></div>
   </div>
   <ul id="list"></ul>
-  <div class="small" style="margin-top:8px">✅ geschafft · 🟡 bis 2 Stunden zu kurz · ❌ deutlich zu kurz · ✏️ Ende nachträglich ändern</div>
+  <div class="small" style="margin-top:8px">✅ geschafft · 🟡 bis 2 Stunden zu kurz · ❌ deutlich zu kurz · ⛔ nicht gefastet · ✏️ Ende nachträglich ändern</div>
 </div>
 </main>
 
@@ -167,6 +168,9 @@ if (!Array.isArray(state.history)) state.history = [];
 if (!Array.isArray(state.shakes)) state.shakes = [];
 if (!state.firstMeal) state.firstMeal = '12:00';
 if (!Array.isArray(state.meals)) state.meals = [];
+if (!Array.isArray(state.skips)) state.skips = [];
+const isoDay = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const skipOn = d => state.skips.find(x => x.d === isoDay(d));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
 
 const $ = id => document.getElementById(id);
@@ -221,24 +225,40 @@ function renderHistory() {
   while (okDays.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
   $('streak').textContent = streak;
   $('done').textContent = h.filter(ok).length;
-  $('total').textContent = h.length;
+  $('total').textContent = h.length + state.skips.length;
   $('almost') && ($('almost').textContent = h.filter(e => icon(e) === '🟡').length);
+  $('skips') && ($('skips').textContent = state.skips.length);
   $('avg').textContent = h.length ? (h.reduce((s, e) => s + (new Date(e.end) - new Date(e.start)), 0) / h.length / 3600e3).toFixed(1).replace('.', ',') : '–';
+  // Fasten und „nicht gefastet“-Tage gemeinsam, neueste zuerst
+  const items = [...h.map((e, i) => ({ t: +new Date(e.end), e, i })), ...state.skips.map(x => ({ t: +new Date(x.d + 'T23:59'), x }))].sort((a, b) => b.t - a.t);
   const list = $('list');
-  list.innerHTML = h.length ? '' : '<li class="empty">Noch keine Fasten abgeschlossen.</li>';
-  h.slice(0, 30).forEach((e, i) => {
-    const s = new Date(e.start), en = new Date(e.end), dur = (en - s) / 3600e3;
+  list.innerHTML = items.length ? '' : '<li class="empty">Noch keine Fasten abgeschlossen.</li>';
+  items.slice(0, 40).forEach(it => {
     const li = document.createElement('li');
-    li.innerHTML = `<span class="dot">${icon(e)}</span>
-      <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span>${state.shakes.some(x => dayKey(new Date(x)) === dayKey(en)) ? ' 🥤' : ''}${e.reason ? ` <span class="small">· ${REASONS[e.reason] || e.reason}</span>` : ''}<br>
-      <span class="small">${s.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })} ${hm(s)} – ${fmtTime(en)}</span></span>
-      <button class="del edit" aria-label="Ende ändern">✏️</button>
-      <button class="del" aria-label="Löschen">🗑️</button>`;
-    li.querySelector('.edit').onclick = () => openEnd(i);
-    li.querySelector('.del:not(.edit)').onclick = () => { if (confirm('Diesen Eintrag löschen?')) { state.history.splice(i, 1); save(); renderHistory(); } };
+    if (it.x) {
+      const dd = new Date(it.x.d + 'T12:00');
+      li.innerHTML = `<span class="dot">⛔</span><span class="what"><b>Nicht gefastet</b>${it.x.reason ? ` <span class="small">· ${REASONS[it.x.reason] || it.x.reason}</span>` : ''}<br>
+        <span class="small">${dd.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })}</span></span>
+        <button class="del" aria-label="Löschen">🗑️</button>`;
+      li.querySelector('.del').onclick = ev => twoTap(ev.currentTarget, () => { state.skips.splice(state.skips.indexOf(it.x), 1); save(); renderHistory(); });
+    } else {
+      const e = it.e, i = it.i, s = new Date(e.start), en = new Date(e.end), dur = (en - s) / 3600e3;
+      li.innerHTML = `<span class="dot">${icon(e)}</span>
+        <span class="what"><b>${dur.toFixed(1).replace('.', ',')} h</b> <span class="small">von ${e.goal} h</span>${state.shakes.some(x => dayKey(new Date(x)) === dayKey(en)) ? ' 🥤' : ''}${e.reason ? ` <span class="small">· ${REASONS[e.reason] || e.reason}</span>` : ''}<br>
+        <span class="small">${s.toLocaleDateString('de-DE', { weekday:'short', day:'2-digit', month:'2-digit' })} ${hm(s)} – ${fmtTime(en)}</span></span>
+        <button class="del edit" aria-label="Ende ändern">✏️</button>
+        <button class="del" aria-label="Löschen">🗑️</button>`;
+      li.querySelector('.edit').onclick = () => openEnd(i);
+      li.querySelector('.del:not(.edit)').onclick = ev => twoTap(ev.currentTarget, () => { state.history.splice(i, 1); save(); renderHistory(); });
+    }
     list.appendChild(li);
   });
   if (typeof renderWeek === 'function' && document.getElementById('wkTable')) try { renderWeek(); } catch {}
+}
+function twoTap(b, fn) {
+  if (b.dataset.armed) return fn();
+  const old = b.textContent; b.dataset.armed = 1; b.textContent = 'Löschen?';
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = old; } }, 3000);
 }
 
 /* ---------- Anzeige ---------- */
@@ -256,6 +276,7 @@ function render() {
   }
   $('early').hidden = !state.start || !$('endPanel').hidden;
   $('earlyMore').hidden = $('early').hidden;
+  $('skipBtn').hidden = !!state.start || !!skipOn(new Date());
   $('now').hidden = !!state.start;
   $('now').textContent = state.eating ? '🌙 Letzte Mahlzeit gegessen – Fasten starten' : '🌙 Letzte Mahlzeit jetzt – Fasten starten';
   renderTip();
@@ -388,7 +409,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) rend
 if (state.start) $('start').value = toLocalInput(new Date(state.start));
 /* ---------- Mahlzeiten-Tagebuch ---------- */
 const MEALS = { healthy:'🥗 Gesund', normal:'🍝 Normal', snack:'🍫 Snack/Süßes' };
-const REASONS = { hunger:'😋 Hunger', stress:'😤 Stress', social:'👥 Gesellschaft', bored:'😐 Langeweile', tired:'😴 Müdigkeit', other:'❔ Sonstiges' };
+const REASONS = { hunger:'😋 Hunger', stress:'😤 Stress', social:'👥 Gesellschaft', bored:'😐 Langeweile', tired:'😴 Müdigkeit', other:'❔ Sonstiges', pause:'🎉 Bewusst Pause' };
 $('mealChips').innerHTML = Object.entries(MEALS).map(([k, v]) => `<button data-meal="${k}">${v}</button>`).join('');
 document.querySelectorAll('[data-meal]').forEach(b => b.onclick = () => {
   const note = $('mealNote').value.trim();
@@ -412,11 +433,26 @@ function renderMeals() {
 /* ---------- Grund bei zu kurzem Fasten ---------- */
 $('reasonChips').innerHTML = Object.entries(REASONS).map(([k, v]) => `<button data-reason="${k}">${v}</button>`).join('');
 document.querySelectorAll('[data-reason]').forEach(b => b.onclick = () => {
-  const e = state.history.find(x => x.start === state.askReason); if (e) e.reason = b.dataset.reason;
+  const e = String(state.askReason).startsWith('skip:') ? state.skips.find(x => 'skip:' + x.d === state.askReason) : state.history.find(x => x.start === state.askReason);
+  if (e) e.reason = b.dataset.reason;
   state.askReason = null; save(); renderReason(); renderHistory(); renderWeek();
 });
 $('reasonSkip').onclick = ev => { ev.preventDefault(); state.askReason = null; save(); renderReason(); };
-function renderReason() { $('reasonPanel').hidden = !state.askReason || !state.history.some(x => x.start === state.askReason); }
+function renderReason() {
+  const a = state.askReason, isSkip = String(a).startsWith('skip:');
+  $('reasonPanel').hidden = !a || !(isSkip ? state.skips.some(x => 'skip:' + x.d === a) : state.history.some(x => x.start === a));
+  $('reasonChips').querySelector('[data-reason=pause]').hidden = !isSkip;
+  $('reasonPanel').firstElementChild.textContent = isSkip ? 'Warum hast du nicht gefastet?' : 'Was war heute los?';
+}
+/* Tag ohne Fasten festhalten */
+function markSkip(d) {
+  const k = isoDay(d); if (state.skips.some(x => x.d === k)) return;
+  state.skips.push({ d: k }); state.askReason = 'skip:' + k;
+  if (isoDay(d) === isoDay(new Date())) { state.start = null; state.eating = null; $('start').value = ''; } // heute kein automatischer Start
+  save(); renderHistory(); render();
+  $('reasonPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+$('skipBtn').onclick = () => markSkip(new Date());
 
 /* ---------- Wochenübersicht ---------- */
 let wkOffset = 0;
@@ -427,7 +463,7 @@ function dayData(d) {
   const k = dayKey(d);
   const fast = state.history.find(e => dayKey(new Date(e.end)) === k);
   const meals = state.meals.filter(m => dayKey(new Date(m.t)) === k);
-  return { fast, meals: meals.filter(m => m.kind !== 'snack').length, snacks: meals.filter(m => m.kind === 'snack').length,
+  return { fast, skip: skipOn(d), meals: meals.filter(m => m.kind !== 'snack').length, snacks: meals.filter(m => m.kind === 'snack').length,
            shakes: state.shakes.filter(x => dayKey(new Date(x)) === k).length };
 }
 function renderWeek() {
@@ -439,23 +475,24 @@ function renderWeek() {
   let rows = '<tr><th>Tag</th><th>Fasten</th><th>🍽️</th><th>🍫</th><th>🥤</th></tr>';
   for (let i = 0; i < 7; i++) {
     const d = new Date(mon); d.setDate(d.getDate() + i); const x = dayData(d), future = d > new Date();
-    const fs = x.fast ? `${icon(x.fast)} ${((new Date(x.fast.end) - new Date(x.fast.start)) / 3600e3).toFixed(1).replace('.', ',')} h` : future ? '' : '–';
+    const fs = x.fast ? `${icon(x.fast)} ${((new Date(x.fast.end) - new Date(x.fast.start)) / 3600e3).toFixed(1).replace('.', ',')} h` : x.skip ? '⛔ nicht' : future ? '' : `<a href="#" data-skipday="${isoDay(d)}" style="color:var(--muted)" title="Als nicht gefastet markieren">– ⛔?</a>`;
     rows += `<tr style="${dayKey(d) === dayKey(new Date()) ? 'font-weight:700' : ''}${future ? ';opacity:.4' : ''}"><td>${DOW[i]} ${d.getDate()}.</td><td>${fs}</td><td>${x.meals || ''}</td><td>${x.snacks || ''}</td><td>${x.shakes || ''}</td></tr>`;
   }
   $('wkTable').innerHTML = rows;
+  document.querySelectorAll('[data-skipday]').forEach(a => a.onclick = ev => { ev.preventDefault(); markSkip(new Date(a.dataset.skipday + 'T12:00')); });
   // Nach Wochentag, letzte 8 Wochen
   const since = mondayOf(new Date()); since.setDate(since.getDate() - 7 * 7);
   const stats = DOW.map(() => ({ fasts: 0, ok: 0, snacks: 0, days: 0 }));
   for (let d = new Date(since); d <= new Date(); d.setDate(d.getDate() + 1)) {
     const x = dayData(d), s = stats[(d.getDay() + 6) % 7]; s.days++; s.snacks += x.snacks;
-    if (x.fast) { s.fasts++; if (icon(x.fast) === '✅') s.ok++; }
+    if (x.fast) { s.fasts++; if (icon(x.fast) === '✅') s.ok++; } else if (x.skip) s.fasts++;
   }
   $('dowTable').innerHTML = '<tr><th>Tag</th><th style="width:45%">Fasten geschafft</th><th>Ø 🍫</th></tr>' + stats.map((s, i) => {
     const pct = s.fasts ? Math.round(100 * s.ok / s.fasts) : null;
     return `<tr><td>${DOW[i]}</td><td>${pct === null ? '<span class="small">–</span>' : `<div style="display:flex;align-items:center;gap:6px"><div class="bar" style="flex:1"><i style="width:${pct}%"></i></div><span>${pct} %</span></div>`}</td><td>${s.days ? (s.snacks / s.days).toFixed(1).replace('.', ',') : '–'}</td></tr>`;
   }).join('');
   // Gründe
-  const cnt = {}; state.history.forEach(e => { if (e.reason) cnt[e.reason] = (cnt[e.reason] || 0) + 1; });
+  const cnt = {}; [...state.history, ...state.skips].forEach(e => { if (e.reason) cnt[e.reason] = (cnt[e.reason] || 0) + 1; });
   const top = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
   $('reasonStats').innerHTML = top.length ? top.map(([k, n], i) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span style="color:var(--text)">${i === 0 ? '<b>' : ''}${REASONS[k]}${i === 0 ? '</b>' : ''}</span><span>${n}×</span></div>`).join('')
     : 'Noch keine Gründe eingetragen. Wenn ein Fasten zu kurz ist, fragt die App kurz nach.';
